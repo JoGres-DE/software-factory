@@ -46,7 +46,7 @@ Bau diese Software Factory auf Matt Pococks Entwicklungsworkflow um, nach der An
    Gibt es Konflikte, weil mein Stand vom Original abweicht, löse sie so, dass meine eigenen Änderungen erhalten bleiben und der Patch inhaltlich vollständig umgesetzt ist. Der Patch macht genau das:
    - Neuer Workflow workflows/pocock/ (workflow.md, playbook.md, steps/to-tickets.md, implement-spec.md, implement.md, finish.md).
    - image/Dockerfile installiert Matt Pococks Skills (github.com/mattpocock/skills, fester Commit) nach /home/pwuser/.claude/skills.
-   - image/entrypoint.sh: Playbook pro Workflow; bei WORKFLOW=pocock und PHASE=build ruft er nacheinander /to-tickets (nur wenn das Issue noch keine Sub-Issues hat), /implement-spec und einen Abschluss-Schritt auf, bei Rückgabe/Änderungswunsch/Fehler stattdessen /implement; jeder Schritt ist ein eigener claude -p Aufruf, der mit dem /befehl beginnt; danach eine Gesamtzeile für Kosten und Dauer.
+   - image/entrypoint.sh: Playbook pro Workflow; bei WORKFLOW=pocock und PHASE=build ruft er nacheinander /to-tickets (nur wenn das Issue noch keine Sub-Issues hat), /implement-spec und einen Abschluss-Schritt auf (auch beim erneuten Versuch nach einem Fehler), bei Rückgabe/Änderungswunsch stattdessen /implement; jeder Schritt ist ein eigener claude -p Aufruf, der mit dem /befehl beginnt; danach eine Gesamtzeile für Kosten und Dauer.
    - runner/main.ts: Sub-Issues (Feld parent) sind keine eigenen Aufgaben, MODE wird an den Container übergeben, Bau-Auftrag je nach Workflow.
 4. Ändere die Standardwerte in factory.config.example.json nicht. Der bisherige Workflow bleibt Standard.
 5. Prüfe: bash -n image/entrypoint.sh und node --test runner/main.test.ts (alle Tests grün). Schlägt etwas fehl, behebe es.

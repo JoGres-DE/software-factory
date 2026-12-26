@@ -61,7 +61,7 @@ Danach beendest du die Arbeit.
 Die Factory steuert den Bau in festen Schritten, jeder Schritt ist ein eigener Aufruf mit frischem Kontext. Was im aktuellen Schritt zu tun ist, steht am Ende der ersten Nachricht („Factory-Modus für …“ bzw. „Abschluss des Bau-Laufs“). Halte dich genau daran.
 
 - **Architektur:** `/to-tickets` zerlegt die Spec in Sub-Issues (ohne Rückfrage an den Menschen).
-- **Umsetzung:** `/implement-spec` setzt die Tickets auf `factory/<nummer>` um und öffnet einen Entwurfs-PR. Bei Rückgabe aus der Abnahme, Änderungswunsch oder neuem Versuch stattdessen `/implement` mit den Befunden.
+- **Umsetzung:** `/implement-spec` setzt die Tickets auf `factory/<nummer>` um und öffnet einen Entwurfs-PR. Bei Rückgabe aus der Abnahme oder Änderungswunsch stattdessen `/implement` mit den Befunden. Ein erneuter Versuch nach einem Fehler läuft wieder über `/implement-spec` (vorher `/to-tickets`, falls es noch keine Sub-Issues gibt).
 - **Tests:** Abschluss mit `factory-verify`, PR-Text nach Skill `pr` und Meldung `built`.
 
 Die Factory meldet die Schritte `architecture`, `implementing` und `verifying` selbst. Du meldest nur `question`, `failed` und im Abschluss `built`.

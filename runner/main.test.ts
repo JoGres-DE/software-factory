@@ -1,4 +1,4 @@
-// Regressionstests für die sicherheitsrelevanten Teile des Runners und für factory-verify.
+// Regressionstests für die sicherheitsrelevanten Teile des Runners, für factory-verify und die Schritte in entrypoint.sh.
 // Ausführen: node --test runner/main.test.ts   (Node 22.6+; braucht kein GitHub, kein Docker, keine Tokens)
 
 import { test } from "node:test";
@@ -141,6 +141,74 @@ test("factory-verify: grün nur, wenn alle Checks bestehen", () => {
   const bad = verifyRepo('{"checks": {"lint": "true", "test": "exit 3"}}');
   assert.equal(bad.code, 1);
   assert.equal(bad.verify.ok, false);
+});
+
+// ---------- entrypoint.sh: Schritte im Workflow pocock (gh, git und claude simuliert) ----------
+
+const ROOT = join(import.meta.dirname, "..");
+/** Führt entrypoint.sh aus und liefert die erste Zeile jedes Claude-Aufrufs. pr: null = kein PR, "error" = GitHub nicht erreichbar. */
+function pocockBuild(o: { mode: string; subs?: number; pr?: null | "draft" | "ready" | "error"; questionAt?: string }) {
+  const work = tmp(), bin = tmp();
+  mkdirSync(join(work, "repo", ".git"), { recursive: true });
+  writeFileSync(join(work, "prompt.md"), "AUFTRAG\n");
+  const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+  const prs = o.pr === "draft" ? '[{"isDraft":true}]' : o.pr === "ready" ? '[{"isDraft":false}]' : "[]";
+  stub("git", "exit 0");
+  stub("gh", `case "$1 $2" in
+  "api user") json='{"login":"bot","id":1}' ;;
+  "repo view") json='{"defaultBranchRef":{"name":"main"}}' ;;
+  "issue view") json='{"subIssues":{"totalCount":${o.subs ?? 0}}}' ;;
+  "pr list") ${o.pr === "error" ? "exit 1" : `json='${prs}'`} ;;
+  *) exit 0 ;;
+esac
+while [ $# -gt 0 ]; do [ "$1" = "--jq" ] && q="$2"; shift; done
+jq -r "$q" <<< "$json"`);
+  stub("factory-report", `echo '{"status":"working"}' > "${work}/status.json"`);
+  stub("claude", `line=$(head -n 1 <<< "$2"); echo "$line" >> "${work}/calls"
+[ -n "${o.questionAt ?? ""}" ] && [[ "$line" == "${o.questionAt ?? ""} "* ]] && echo '{"status":"question"}' > "${work}/status.json"
+echo '{"type":"result","result":"ok","num_turns":1}'`);
+  const script = readFileSync(join(ROOT, "image", "entrypoint.sh"), "utf8")
+    .replace(/\/work(?=[/\n])/g, work).replace(/(?<=["=])\/factory\//g, ROOT + "/");
+  const r = spawnSync("bash", ["-c", script], {
+    encoding: "utf8",
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp(), REPO: "a/b", ISSUE: "7", BRANCH: "factory/7", WORKFLOW: "pocock", PHASE: "build", MODE: o.mode },
+  });
+  let steps: string[] = [];
+  try { steps = readFileSync(join(work, "calls"), "utf8").trim().split("\n").map((l) => l.split(" ")[0]); } catch {}
+  return { code: r.status, steps };
+}
+
+test("pocock: neuer Lauf zerlegt, setzt um und schließt ab", () => {
+  assert.deepEqual(pocockBuild({ mode: "new" }), { code: 0, steps: ["/to-tickets", "/implement-spec", "AUFTRAG"] });
+  assert.deepEqual(pocockBuild({ mode: "retry", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+});
+
+test("pocock: eine Rückfrage in /to-tickets beendet den Lauf", () => {
+  assert.deepEqual(pocockBuild({ mode: "new", questionAt: "/to-tickets" }).steps, ["/to-tickets"]);
+});
+
+test("pocock: Antwort auf eine Rückfrage aus /to-tickets setzt dort fort", () => {
+  const all = ["/to-tickets", "/implement-spec", "AUFTRAG"];
+  assert.deepEqual(pocockBuild({ mode: "answer", pr: null }).steps, all);
+  // Tickets nur teilweise angelegt: /to-tickets ergänzt die fehlenden
+  assert.deepEqual(pocockBuild({ mode: "answer", pr: null, subs: 2 }).steps, all);
+  // Erneute Rückfrage: nicht weiterbauen
+  assert.deepEqual(pocockBuild({ mode: "answer", pr: null, questionAt: "/to-tickets" }).steps, ["/to-tickets"]);
+});
+
+test("pocock: Antwort bei Entwurfs-PR setzt die restlichen Tickets um", () => {
+  assert.deepEqual(pocockBuild({ mode: "answer", pr: "draft", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+});
+
+test("pocock: Antwort bei fertigem PR, Rückgabe und Änderungswunsch laufen über /implement", () => {
+  for (const mode of ["answer", "rework", "change-request"])
+    assert.deepEqual(pocockBuild({ mode, pr: "ready", subs: 2 }).steps, ["/implement", "AUFTRAG"]);
+});
+
+test("pocock: ist der PR-Stand nicht abrufbar, wird nicht geraten", () => {
+  const r = pocockBuild({ mode: "answer", pr: "error" });
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(r.steps, []);
 });
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------

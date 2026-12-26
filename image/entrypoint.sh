@@ -77,15 +77,25 @@ reported_end() {
 # Anweisungen eines Schritts mit den Werten dieses Laufs
 step_text() { sed -e 's/\$FACTORY_DEFAULT_BRANCH/'"$DEFAULT_BRANCH"'/g' -e 's/\$ISSUE/'"$ISSUE"'/g' "/factory/workflows/$WORKFLOW/steps/$1.md"; }
 
+# Antwort auf eine Rückfrage im Bau: Der PR zeigt, in welchem Schritt die Frage kam.
+# none = vor dem PR (/to-tickets oder Beginn der Umsetzung), draft = Umsetzung nicht fertig, ready = Bau war schon abgeschlossen
+PR_STATE=""
+if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ] && [ "$MODE" = "answer" ]; then
+  PR_STATE=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json isDraft,isCrossRepository \
+    --jq '[.[] | select(.isCrossRepository | not)][0] | if . == null then "none" elif .isDraft then "draft" else "ready" end') \
+    || { log "Stand des Pull Requests nicht abrufbar, Abbruch"; exit 1; }
+fi
+
 : > /work/claude.jsonl; : > /work/claude.err
 set +e
 if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ]; then
   # Matt Pococks Skills dürfen nur per /befehl gestartet werden: die Factory ruft sie nacheinander auf, jeder Schritt mit frischem Kontext.
   ISSUE_URL="https://github.com/$REPO/issues/$ISSUE"
   CODE=0
-  if [ "$MODE" = "new" ] || [ "$MODE" = "retry" ]; then
+  if [ "$MODE" = "new" ] || [ "$MODE" = "retry" ] || [ "$PR_STATE" = "none" ] || [ "$PR_STATE" = "draft" ]; then
     SUBS=$(gh issue view "$ISSUE" -R "$REPO" --json subIssues --jq '.subIssues.totalCount' 2>/dev/null || echo 0)
-    if [ "${SUBS:-0}" = "0" ]; then
+    # Nach einer Antwort ohne PR auch bei vorhandenen Sub-Issues: /to-tickets kann mittendrin gefragt haben und ergänzt dann die fehlenden
+    if [ "$PR_STATE" = "none" ] || { [ "${SUBS:-0}" = "0" ] && [ "$PR_STATE" != "draft" ]; }; then
       log "Schritt 1: /to-tickets"
       factory-report architecture "Spec wird in Tickets zerlegt (/to-tickets)" >/dev/null
       run_claude "/to-tickets $ISSUE_URL

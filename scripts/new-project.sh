@@ -14,7 +14,9 @@ set -euo pipefail
 
 NAME="${1:?Aufruf: ./scripts/new-project.sh <projektname> [--public]}"
 VISIBILITY="--private"; [ "${2:-}" = "--public" ] && VISIBILITY="--public"
-TEMPLATE="${FACTORY_TEMPLATE:-AlexPEClub/factory-template}"
+DEFAULT_TEMPLATE=AlexPEClub/factory-template
+TEMPLATE="${FACTORY_TEMPLATE:-$DEFAULT_TEMPLATE}"
+PROJECT_CLAUDE_MD="$(cd "$(dirname "$0")/.." && pwd)/templates/project-CLAUDE.md"
 SERVER="${FACTORY_SERVER:?FACTORY_SERVER fehlt, z. B. export FACTORY_SERVER=root@1.2.3.4 (oder ein Benutzer mit sudo)}"
 FDIR="${FACTORY_DIR:-/opt/software-factory}"
 OWNER=$(gh api user --jq .login)
@@ -30,6 +32,14 @@ gh repo create "$REPO" $VISIBILITY --template "$TEMPLATE" >/dev/null
 for i in $(seq 1 30); do gh api "repos/$REPO/commits?per_page=1" >/dev/null 2>&1 && break; sleep 2; done
 gh repo clone "$REPO" "$NAME" -- --quiet
 cd "$NAME"
+
+# Die Standard-Vorlage beschreibt nur den Workflow starter-kit. Eigene Vorlagen bleiben, wie sie sind.
+if [ "$TEMPLATE" = "$DEFAULT_TEMPLATE" ] && ! cmp -s "$PROJECT_CLAUDE_MD" CLAUDE.md; then
+  echo "▶ CLAUDE.md für beide Workflows einsetzen"
+  cp "$PROJECT_CLAUDE_MD" CLAUDE.md
+  { git add CLAUDE.md && git commit -q -m "docs: CLAUDE.md für beide Factory-Workflows" && git push -q; } \
+    || echo "  Hinweis: CLAUDE.md ist angepasst, aber noch nicht gepusht. Bitte später selbst committen und pushen." >&2
+fi
 
 echo "▶ An die Factory auf $SERVER hängen"
 # -t: Terminal für die Passwort- bzw. OTP-Abfrage von sudo

@@ -238,17 +238,19 @@ test("pocock: ist der PR-Stand nicht abrufbar, wird nicht geraten", () => {
 
 // ---------- new-project.sh (gh und ssh simuliert) ----------
 
-function newProject(server: string, sshExit = 0) {
+function newProject(server: string, sshExit = 0, env: Record<string, string> = {}, gitExit = 0) {
   const dir = tmp(), bin = tmp();
   const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
   stub("gh", `case "$1 $2" in "api user") echo ich ;; "repo clone") mkdir -p "$4" ;; esac`);
+  stub("git", `echo "$1" >> "${bin}/git-calls"; exit ${gitExit}`);
   // "ssh -G" gibt nur die Konfiguration aus; das echte ssh würde hier den Alias auflösen
   stub("ssh", `if [ "$1" = "-G" ]; then case "$2" in *@*) echo "user \${2%%@*}" ;; *) echo "user jochen" ;; esac; exit 0; fi
 printf '%s\n' "$@" > "${bin}/ssh-args"; exit ${sshExit}`);
   const r = spawnSync("bash", [join(ROOT, "scripts", "new-project.sh"), "demo"], {
-    cwd: dir, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp(), FACTORY_SERVER: server },
+    cwd: dir, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp(), FACTORY_SERVER: server, ...env },
   });
-  return { code: r.status, ssh: readFileSync(join(bin, "ssh-args"), "utf8").trim().split("\n"), out: r.stdout + r.stderr };
+  const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
+  return { claudeMd: read(join(dir, "demo", "CLAUDE.md")), git: read(join(bin, "git-calls")).trim().split("\n"), code: r.status, ssh: readFileSync(join(bin, "ssh-args"), "utf8").trim().split("\n"), out: r.stdout + r.stderr };
 }
 
 test("new-project: normaler Benutzer nutzt sudo und bekommt ein Terminal für OTP und Passwort", () => {
@@ -258,6 +260,18 @@ test("new-project: normaler Benutzer nutzt sudo und bekommt ein Terminal für OT
     assert.deepEqual(r.ssh, ["-t", server, "sudo -H /opt/software-factory/scripts/add-repo.sh ich/demo"]);
     for (const step of ["/setup-matt-pocock-skills", "/to-spec", "/to-factory"]) assert.ok(r.out.includes(step), step);
   }
+});
+
+test("new-project: setzt die CLAUDE.md für beide Workflows ein, aber nicht bei eigener Vorlage", () => {
+  const ours = readFileSync(join(ROOT, "templates", "project-CLAUDE.md"), "utf8");
+  const r = newProject("root@srv");
+  assert.equal(r.claudeMd, ours);
+  assert.deepEqual(r.git, ["add", "commit", "push"]);
+  assert.equal(newProject("root@srv", 0, { FACTORY_TEMPLATE: "ich/vorlage" }).claudeMd, "");
+  // Commit oder Push scheitert: Projekt trotzdem anbinden und darauf hinweisen
+  const failed = newProject("root@srv", 0, {}, 1);
+  assert.equal(failed.code, 0);
+  assert.match(failed.out, /CLAUDE\.md .*nicht gepusht/);
 });
 
 test("new-project: root braucht kein sudo", () => {

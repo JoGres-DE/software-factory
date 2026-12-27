@@ -256,6 +256,7 @@ test("new-project: normaler Benutzer nutzt sudo und bekommt ein Terminal für OT
     const r = newProject(server);
     assert.equal(r.code, 0);
     assert.deepEqual(r.ssh, ["-t", server, "sudo -H /opt/software-factory/scripts/add-repo.sh ich/demo"]);
+    for (const step of ["/setup-matt-pocock-skills", "/to-spec", "/to-factory"]) assert.ok(r.out.includes(step), step);
   }
 });
 

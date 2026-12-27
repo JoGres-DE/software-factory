@@ -43,7 +43,18 @@ fi
 
 echo
 echo "Fertig: $(pwd)"
-echo "Nächste Schritte:"
-echo "  1. Briefing in docs/briefing.md legen"
-echo "  2. Claude Code hier starten und /init ausführen"
-echo "  3. Pro Feature: /write-spec PROJ-X, dann /to-factory PROJ-X"
+cat <<'EOT'
+Nächste Schritte:
+  1. Briefing in docs/briefing.md legen
+  2. Claude Code hier starten und /init ausführen, Ergebnis committen und pushen
+
+Weiter je nach Workflow der Factory (auf dem Server: factory-workflow):
+
+  pocock
+  3. Einmalig /setup-matt-pocock-skills: Issue-Tracker GitHub, Standard-Labels NICHT behalten,
+     sondern für ready-for-agent den Namen "factory" eintragen. Committen und pushen.
+  4. Pro Feature in derselben Sitzung: /grill-with-docs, dann /to-spec
+
+  starter-kit
+  3. Pro Feature: /write-spec PROJ-X, dann /to-factory PROJ-X
+EOT

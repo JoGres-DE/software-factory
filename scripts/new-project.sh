@@ -5,7 +5,8 @@
 #   ./scripts/new-project.sh <projektname> [--public]
 #
 # Einstellungen (Umgebungsvariablen oder ~/.config/software-factory/env):
-#   FACTORY_SERVER    SSH-Ziel deines Servers, z. B. root@203.0.113.10
+#   FACTORY_SERVER    SSH-Ziel deines Servers, z. B. root@203.0.113.10, oder ein Benutzer mit sudo-Rechten
+#                     (name@203.0.113.10 oder ein Alias aus ~/.ssh/config). OTP und sudo-Passwort werden abgefragt.
 #   FACTORY_TEMPLATE  Template-Repo (Standard: AlexPEClub/factory-template)
 #   FACTORY_DIR       Pfad der Factory auf dem Server (Standard: /opt/software-factory)
 set -euo pipefail
@@ -14,10 +15,14 @@ set -euo pipefail
 NAME="${1:?Aufruf: ./scripts/new-project.sh <projektname> [--public]}"
 VISIBILITY="--private"; [ "${2:-}" = "--public" ] && VISIBILITY="--public"
 TEMPLATE="${FACTORY_TEMPLATE:-AlexPEClub/factory-template}"
-SERVER="${FACTORY_SERVER:?FACTORY_SERVER fehlt, z. B. export FACTORY_SERVER=root@1.2.3.4}"
+SERVER="${FACTORY_SERVER:?FACTORY_SERVER fehlt, z. B. export FACTORY_SERVER=root@1.2.3.4 (oder ein Benutzer mit sudo)}"
 FDIR="${FACTORY_DIR:-/opt/software-factory}"
 OWNER=$(gh api user --jq .login)
 REPO="$OWNER/$NAME"
+# add-repo.sh braucht root (Konfiguration unter /etc, gh-Anmeldung von root). Andere Benutzer nehmen sudo.
+SSH_USER=$(ssh -G "$SERVER" | awk '$1 == "user" { print $2 }')
+REMOTE="$FDIR/scripts/add-repo.sh $REPO"
+[ "$SSH_USER" = "root" ] || REMOTE="sudo -H $REMOTE"
 
 echo "▶ Repo $REPO aus $TEMPLATE anlegen"
 gh repo create "$REPO" $VISIBILITY --template "$TEMPLATE" >/dev/null
@@ -27,7 +32,14 @@ gh repo clone "$REPO" "$NAME" -- --quiet
 cd "$NAME"
 
 echo "▶ An die Factory auf $SERVER hängen"
-ssh "$SERVER" "cd $FDIR && ./scripts/add-repo.sh $REPO"
+# -t: Terminal für die Passwort- bzw. OTP-Abfrage von sudo
+if ! ssh -t "$SERVER" "$REMOTE"; then
+  echo >&2
+  echo "✗ Das Projekt liegt in $(pwd), ist aber noch nicht an die Factory angebunden." >&2
+  echo "  Nicht das ganze Skript wiederholen (das Repo gibt es schon), sondern nur:" >&2
+  echo "    ssh -t $SERVER '$REMOTE'" >&2
+  exit 1
+fi
 
 echo
 echo "Fertig: $(pwd)"

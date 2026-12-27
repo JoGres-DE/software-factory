@@ -1,4 +1,4 @@
-// Regressionstests für die sicherheitsrelevanten Teile des Runners, für factory-verify und die Schritte in entrypoint.sh.
+// Regressionstests für die sicherheitsrelevanten Teile des Runners, für factory-verify, new-project.sh und die Schritte in entrypoint.sh.
 // Ausführen: node --test runner/main.test.ts   (Node 22.6+; braucht kein GitHub, kein Docker, keine Tokens)
 
 import { test } from "node:test";
@@ -234,6 +234,40 @@ test("pocock: ist der PR-Stand nicht abrufbar, wird nicht geraten", () => {
     assert.notEqual(r.code, 0);
     assert.deepEqual(r.steps, []);
   }
+});
+
+// ---------- new-project.sh (gh und ssh simuliert) ----------
+
+function newProject(server: string, sshExit = 0) {
+  const dir = tmp(), bin = tmp();
+  const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+  stub("gh", `case "$1 $2" in "api user") echo ich ;; "repo clone") mkdir -p "$4" ;; esac`);
+  // "ssh -G" gibt nur die Konfiguration aus; das echte ssh würde hier den Alias auflösen
+  stub("ssh", `if [ "$1" = "-G" ]; then case "$2" in *@*) echo "user \${2%%@*}" ;; *) echo "user jochen" ;; esac; exit 0; fi
+printf '%s\n' "$@" > "${bin}/ssh-args"; exit ${sshExit}`);
+  const r = spawnSync("bash", [join(ROOT, "scripts", "new-project.sh"), "demo"], {
+    cwd: dir, encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp(), FACTORY_SERVER: server },
+  });
+  return { code: r.status, ssh: readFileSync(join(bin, "ssh-args"), "utf8").trim().split("\n"), out: r.stdout + r.stderr };
+}
+
+test("new-project: normaler Benutzer nutzt sudo und bekommt ein Terminal für OTP und Passwort", () => {
+  for (const server of ["jochen@srv", "mein-server"]) {
+    const r = newProject(server);
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.ssh, ["-t", server, "sudo -H /opt/software-factory/scripts/add-repo.sh ich/demo"]);
+  }
+});
+
+test("new-project: root braucht kein sudo", () => {
+  assert.deepEqual(newProject("root@srv").ssh, ["-t", "root@srv", "/opt/software-factory/scripts/add-repo.sh ich/demo"]);
+});
+
+test("new-project: scheitert die Anmeldung, nennt das Skript den Befehl zum Nachholen", () => {
+  const r = newProject("jochen@srv", 255);
+  assert.notEqual(r.code, 0);
+  assert.match(r.out, /ssh -t jochen@srv 'sudo -H \/opt\/software-factory\/scripts\/add-repo\.sh ich\/demo'/);
+  assert.doesNotMatch(r.out, /Fertig/);
 });
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------

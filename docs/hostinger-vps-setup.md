@@ -163,6 +163,8 @@ export FACTORY_SERVER=root@DEINE-SERVER-IP
 
 (Den Pfad zum Skript passt du an den Ort an, an den du die Factory in Schritt 7 geklont hast.)
 
+Ist der Root-Login per SSH abgeschaltet, trag stattdessen deinen Benutzer ein, z. B. `FACTORY_SERVER=name@DEINE-SERVER-IP`. Er braucht `sudo`-Rechte. Das Skript fragt dann nach OTP bzw. Passwort.
+
 Das Skript erledigt drei Dinge auf einmal:
 
 1. Es legt auf GitHub ein privates Repo aus der Vorlage an. Mit `--public` am Ende wird es öffentlich.

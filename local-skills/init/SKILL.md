@@ -20,7 +20,7 @@ Interview the user until you reach a **complete shared understanding**:
 
 ## Before Starting
 1. Read `docs/briefing.md`. If it contains a real briefing, note what it already answers and ask **only the gaps**. Do not re-ask what the briefing says.
-2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nutze `/write-spec` für das nächste Feature." → Stop.
+2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nächstes Feature: `/grill-with-docs` und `/to-spec` (Workflow pocock) bzw. `/write-spec` (Workflow starter-kit)." → Stop.
 3. Write everything in the language of the briefing / the user (German by default).
 
 ## Interview Phase
@@ -85,7 +85,16 @@ After the documents are approved:
 - [ ] Backend checklist given to the user if there is a backend
 
 ## Handoff
-> "Projekt steht. Nächster Schritt: `/write-spec PROJ-1` für **[erstes Feature]**. Danach `/to-factory PROJ-1`."
+The next step depends on the workflow the factory runs (`factory-workflow` on the server shows it). If `docs/agents/` exists or the user has named the workflow, show only the matching part; otherwise show both.
+
+> "Projekt steht. Weiter geht es je nach Workflow deiner Factory:
+>
+> **pocock** (Matt Pococks Workflow)
+> 1. Einmalig `/setup-matt-pocock-skills` (entfällt, wenn es `docs/agents/` schon gibt): Issue-Tracker GitHub, Standard-Labels **nicht** behalten, sondern für `ready-for-agent` den Namen `factory` eintragen. Committen und pushen.
+> 2. Für **[erstes Feature]** in einer neuen Sitzung `/grill-with-docs`, danach in derselben Sitzung `/to-spec`.
+>
+> **starter-kit** (Standard)
+> 1. `/write-spec PROJ-1` für **[erstes Feature]**, danach `/to-factory PROJ-1`."
 
 ## Git Commit
 ```

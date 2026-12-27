@@ -22,7 +22,8 @@ All user-facing text (issue comments, labels, board columns, docs, logs) is **Ge
 ## Architecture
 
 **Runner (`runner/main.ts`, single file).** Each `tick()`: finish/timeout exited containers → count free slots (`maxParallel`, a single shared pool across all phases, repos, and the improve run) → `tickRepo()` per repo → optional improve run. State lives almost entirely in GitHub:
-- Issue status = one label `factory:<status>` (keys of `STATUS`: new, checking, question, rejected, approved, working, accepting, review, done, failed), mirrored to a GitHub Projects board column (+ a "Schritt" field for the build sub-step). `LEGACY` maps old label names.
+- Issue status = one label `factory:<status>` (keys of `STATUS`: new, checking, question, rejected, approved, working, built, accepting, review, done, failed; `built` is for tickets only), mirrored to a GitHub Projects board column (+ a "Schritt" field for the build sub-step). `LEGACY` maps old label names.
+- Tickets (sub-issues of a spec, workflow `pocock`) are never tasks of their own, but `syncTickets` mirrors their status: the agent reports `working`/`built` via `image/bin/factory-ticket`, the runner derives the rest from the spec (`ticketStage`).
 - Factory comments carry hidden markers `<!-- software-factory:<status>[:<phase>] -->`. Markers only count when authored by the factory's own GitHub login (`isFactoryComment`). The next action is derived from the current label + last marker + whether a trusted human commented since (`humanCommentsSinceFactory`).
 - Only the factory login and `allowedUsers` are trusted. Untrusted comments are replaced with a placeholder in the prompt (`buildPrompt`).
 - Local runner-only state: `dataDir` (`/var/lib/software-factory`) holds `jobs/`, `scenarios/`, `state/` (lost-job retry counter), `runs/` (per-run summaries for the improve run), and `metrics.jsonl` (read by `scripts/factory-stats.ts`).

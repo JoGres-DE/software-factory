@@ -11,7 +11,7 @@ Baut auf den Skills aus [mattpocock/skills](https://github.com/mattpocock/skills
 ## Ablage
 
 - **Spec:** das GitHub Issue selbst (Vorlage aus `/to-spec`: Problem Statement, Solution, User Stories, Implementation Decisions, Testing Decisions, Out of Scope). Die Factory ändert den Issue-Text nie.
-- **Tickets:** Sub-Issues des Spec-Issues mit nativen Abhängigkeiten („blocked by“). Kein Label `factory` an Tickets.
+- **Tickets:** Sub-Issues des Spec-Issues mit nativen Abhängigkeiten („blocked by“). Kein Label `factory` an Tickets. Ihren Stand zeigen `factory:<status>` und das Board: Neu → In Arbeit → Umgesetzt (im PR enthalten) → Fertig (gemergt), bei Abbruch Fehlgeschlagen.
 - **Domänen-Doku:** `GLOSSARY.md` und `docs/adr/` im Repo (entstehen beim Grillen).
 - **Konfiguration für die Skills:** `docs/agents/*.md` im Repo (von `/setup-matt-pocock-skills`).
 - **Stack und Prüfbefehle:** weiterhin `docs/stack.md` und `.factory/setup.json`.

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Meldet den Stand eines Tickets (Sub-Issue des Spec-Issues) über sein Status-Label. Der Runner überträgt ihn aufs Board.
+#
+#   factory-ticket <nummer> working   Umsetzung beginnt
+#   factory-ticket <nummer> built     in den Branch der Spec übernommen, wartet auf Abnahme und Merge
+#
+# "Neu", "Fertig" und "Fehlgeschlagen" setzt der Runner selbst.
+set -euo pipefail
+
+TICKET="${1:-}"; STATUS="${2:-}"
+[[ "$TICKET" =~ ^[0-9]+$ ]] || { echo "Aufruf: factory-ticket <nummer> working|built" >&2; exit 2; }
+case "$STATUS" in working|built) ;; *) echo "Unbekannter Stand '$STATUS'. Erlaubt: working built" >&2; exit 2 ;; esac
+: "${REPO:?}" "${ISSUE:?}"
+
+INFO=$(gh api "repos/$REPO/issues/$TICKET")
+PARENT=$(jq -r '.parent_issue_url // ""' <<<"$INFO")
+[ "${PARENT##*/}" = "$ISSUE" ] || { echo "#$TICKET ist kein Ticket von #$ISSUE" >&2; exit 2; }
+
+ARGS=(--add-label "factory:$STATUS")
+while IFS= read -r L; do
+  if [ -n "$L" ] && [ "$L" != "factory:$STATUS" ]; then ARGS+=(--remove-label "$L"); fi
+done < <(jq -r '.labels[].name | select(startswith("factory:"))' <<<"$INFO")
+gh issue edit "$TICKET" -R "$REPO" "${ARGS[@]}" >/dev/null
+echo "Gemeldet: #$TICKET $STATUS"

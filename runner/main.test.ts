@@ -370,3 +370,146 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
   const posted = calls.map((x) => x.stdin).join("\n");
   assert.ok(!posted.includes("GEHEIM"));
 });
+
+// ---------- Tickets (Sub-Issues) auf dem Board ----------
+
+import { initBoard, syncTickets, tick, ticketStage } from "./main.ts";
+
+const labels = (...names: string[]) => names.map((name) => ({ name }));
+const open = (...names: string[]) => ({ state: "open", state_reason: null, labels: labels(...names) });
+
+test("Ticket folgt der Spec: Neu, In Arbeit, Umgesetzt, Fertig", () => {
+  assert.equal(ticketStage("working", open()), "new");
+  assert.equal(ticketStage("working", open("factory:working")), "working");
+  assert.equal(ticketStage("working", open("factory:built")), "built");
+  assert.equal(ticketStage("accepting", open("factory:working")), "built"); // Agent hat das Melden vergessen
+  assert.equal(ticketStage("review", open()), "built");
+  assert.equal(ticketStage("done", { state: "closed", state_reason: "completed", labels: [] }), "done");
+});
+
+test("Ticket bei Fehlschlag: nur angefangene scheitern, ein neuer Versuch setzt sie zurück", () => {
+  assert.equal(ticketStage("failed", open("factory:working")), "failed");
+  assert.equal(ticketStage("failed", open()), "new");
+  assert.equal(ticketStage("failed", open("factory:built")), "built");
+  assert.equal(ticketStage("working", open("factory:failed")), "new");
+});
+
+test("Ohne Umsetzung geschlossene Tickets bleiben unberührt", () => {
+  assert.equal(ticketStage("done", { state: "closed", state_reason: "not_planned", labels: [] }), null);
+});
+
+/** Simuliert GitHub mit einem Board. columns: vorhandene Spalten, tickets: Sub-Issues der Spec #1. */
+async function withGitHub(columns: string[], tickets: any[], run: (config: Config, seen: { moves: string[]; edits: string[]; mutation: string }) => Promise<void>, failMoves = false) {
+  const original = (globalThis as any).Bun;
+  let options = columns.map((name, i) => ({ id: `alt${i}`, name, color: "GRAY", description: "" }));
+  const seen = { moves: [] as string[], edits: [] as string[], mutation: "" };
+  const json = JSON.stringify;
+  (globalThis as any).Bun = { spawn(cmd: string[]) {
+    const a = cmd.slice(1), has = (x: string) => a.some((v) => v.includes(x)), arg = (n: string) => a[a.indexOf(n) + 1];
+    let out = "", code = 0;
+    if (has("mutation")) {
+      seen.mutation = a.find((v) => v.includes("mutation"))!;
+      options = [...seen.mutation.matchAll(/\{(?:id: "([^"]+)", )?name: "([^"]+)", color: (\w+), description: "([^"]*)"\}/g)]
+        .map((m, i) => ({ id: m[1] ?? `neu${i}`, name: m[2], color: m[3], description: m[4] }));
+    } else if (has("query { node")) out = json({ data: { node: { options } } });
+    else if (a[1] === "field-list") out = json({ fields: [{ id: "S", name: "Status", options }, { id: "T", name: "Schritt", options: [] }] });
+    else if (a[1] === "view") out = json({ id: "P", title: "Board" });
+    else if (a[1] === "item-add") out = json({ id: arg("--url") });
+    else if (a[1] === "item-edit" && has("--single-select-option-id")) {
+      if (failMoves) code = 1;
+      else seen.moves.push(`${arg("--id").split("/").pop()} ${options.find((o) => o.id === arg("--single-select-option-id"))?.name}`);
+    } else if (has("/sub_issues")) out = json(tickets);
+    else if (a[1] === "list" && a[0] === "issue") out = json(has("factory:done") ? [{ number: 1 }] : []);
+    else if (a[0] === "issue" && a[1] === "edit") seen.edits.push(`${a[2]} ${a.slice(5).join(" ")}`);
+    return { stdout: new Blob([out]).stream(), stderr: new Blob([""]).stream(), kill() {}, exited: Promise.resolve(code) };
+  } };
+  try {
+    const config = cfg({ workflow: "pocock", project: { owner: "a", number: 1 } });
+    await initBoard(config);
+    await run(config, seen);
+  } finally { (globalThis as any).Bun = original; }
+}
+const ticket = (run: string, number: number, t: any) => ({ number, html_url: `https://x/${run}/${number}`, repository_url: "https://api.github.com/repos/a/b", ...t });
+
+test("Neue Spalte: vorhandene Spalten behalten ihre ID, eigene Spalten bleiben erhalten", async () => {
+  await withGitHub(["Neu", "Fertig", "Meine Spalte"], [], async (_c, seen) => {
+    assert.match(seen.mutation, /\{id: "alt0", name: "Neu"/);
+    assert.match(seen.mutation, /\{id: "alt1", name: "Fertig"/);
+    assert.match(seen.mutation, /\{id: "alt2", name: "Meine Spalte"/);
+    assert.match(seen.mutation, /\{name: "Umgesetzt"/);
+  });
+});
+
+test("Neues Board: Standardspalten von GitHub werden ersetzt", async () => {
+  await withGitHub(["Todo", "In Progress", "Done"], [], async (_c, seen) => {
+    assert.ok(!seen.mutation.includes("Todo"));
+    assert.match(seen.mutation, /\{name: "Neu"/);
+  });
+});
+
+test("Tickets wandern aufs Board, ein Ticket ohne Label bekommt keins für Neu", async () => {
+  await withGitHub(["Neu"], [ticket("r1", 2, open("factory:working")), ticket("r1", 3, open())], async (config, seen) => {
+    await syncTickets(config, "a/b", 1, "working");
+    assert.deepEqual(seen.moves, ["2 In Arbeit", "3 Neu"]);
+    assert.deepEqual(seen.edits, []);
+  });
+});
+
+test("Nach dem Merge stehen alle Tickets auf Fertig", async () => {
+  const closed = { state: "closed", state_reason: "completed" };
+  await withGitHub(["Neu"], [ticket("r2", 2, { ...closed, labels: labels("factory:built") }), ticket("r2", 3, { ...closed, labels: [] }),
+    ticket("r2", 4, { ...closed, labels: labels("factory:done") })], async (config, seen) => {
+    await syncTickets(config, "a/b", 1, "done");
+    assert.deepEqual(seen.moves, ["2 Fertig", "3 Fertig"]);
+    assert.deepEqual(seen.edits, ["2 --add-label factory:done --remove-label factory:built", "3 --add-label factory:done"]);
+  });
+});
+
+test("Fertig wird erst festgehalten, wenn es auf dem Board steht", async () => {
+  await withGitHub(["Neu"], [ticket("r3", 2, open("factory:built"))], async (config, seen) => {
+    await syncTickets(config, "a/b", 1, "done");
+    assert.deepEqual(seen.edits, []);
+  }, true);
+});
+
+test("Runner-Start zieht Tickets bereits gemergter Specs nach, aber nur einmal", async () => {
+  await withGitHub(["Neu"], [ticket("r5", 2, { state: "closed", state_reason: "completed", labels: [] })], async (config, seen) => {
+    await tick({ ...config, repos: ["a/b"] });
+    await tick({ ...config, repos: ["a/b"] });
+    assert.deepEqual(seen.moves, ["2 Fertig"]);
+    assert.deepEqual(seen.edits, ["2 --add-label factory:done"]);
+  });
+});
+
+test("Im Workflow starter-kit bleiben Sub-Issues unberührt", async () => {
+  await withGitHub(["Neu"], [ticket("r4", 2, open())], async (config, seen) => {
+    await syncTickets({ ...config, workflow: "starter-kit" }, "a/b", 1, "working");
+    assert.deepEqual(seen.moves, []);
+  });
+});
+
+/** Führt factory-ticket für Spec #1 aus und liefert den Aufruf von `gh issue edit`. */
+function reportTicket(args: string[], info: any) {
+  const bin = tmp(), out = join(bin, "edit");
+  writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\nif [ "$1" = api ]; then cat "${bin}/info"; else echo "$*" > "${out}"; fi\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "info"), JSON.stringify(info));
+  const r = spawnSync("bash", [join(ROOT, "image", "bin", "factory-ticket"), ...args],
+    { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH}`, REPO: "a/b", ISSUE: "1" } });
+  let edit = "";
+  try { edit = readFileSync(out, "utf8").trim(); } catch {}
+  return { code: r.status, edit };
+}
+
+test("factory-ticket tauscht nur das Status-Label", () => {
+  const parent_issue_url = "https://api.github.com/repos/a/b/issues/1";
+  assert.deepEqual(reportTicket(["2", "working"], { parent_issue_url, labels: [] }), { code: 0, edit: "issue edit 2 -R a/b --add-label factory:working" });
+  assert.deepEqual(reportTicket(["2", "built"], { parent_issue_url, labels: labels("bug", "factory:working") }),
+    { code: 0, edit: "issue edit 2 -R a/b --add-label factory:built --remove-label factory:working" });
+});
+
+test("factory-ticket lehnt fremde Issues und unbekannte Stände ab", () => {
+  const foreign = { parent_issue_url: "https://api.github.com/repos/a/b/issues/11", labels: [] };
+  assert.deepEqual(reportTicket(["2", "working"], foreign), { code: 2, edit: "" });
+  assert.deepEqual(reportTicket(["2", "working"], { labels: [] }), { code: 2, edit: "" });
+  assert.deepEqual(reportTicket(["2", "done"], foreign), { code: 2, edit: "" });
+});

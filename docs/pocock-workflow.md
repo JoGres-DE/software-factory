@@ -130,6 +130,7 @@ Der Code des Umbaus bleibt drin, nur der Workflow wechselt. Das Zeitlimit bleibt
 
 - **Matts Skills, die nur Menschen starten dürfen** (`/to-tickets`, `/implement-spec`, `/implement`), startet die Factory selbst, jeweils mit eigenem Aufruf und frischem Kontext. Ein Agent kann sie nicht von sich aus aufrufen.
 - **Die Zerlegung in Tickets fragt nicht nach.** In Matts Original segnest du sie im Chat ab. In der Factory entscheidet der Agent und schreibt die Zerlegung nur zur Info ins Issue.
-- **Tickets bekommen kein Factory-Label.** Sie werden zusammen mit ihrer Spec in einem Lauf umgesetzt und beim Merge des Pull Requests geschlossen.
+- **Tickets haben einen eigenen Stand auf dem Board:** Neu → In Arbeit → Umgesetzt (im Pull Request enthalten) → Fertig (gemergt). Bricht der Lauf ab, stehen angefangene Tickets auf Fehlgeschlagen. Antworten und Hinweise schreibst du immer ins Spec-Issue, nicht ins Ticket.
+- **Tickets bekommen kein Label `factory`.** Sie werden zusammen mit ihrer Spec in einem Lauf umgesetzt und beim Merge des Pull Requests geschlossen.
 - **Limits:** Sub-Agents arbeiten parallel. Das geht schneller, verbraucht aber auch schneller deine Claude-Limits.
 - **Getestet:** Ubuntu 24.04 auf einem Hostinger KVM 2, Next.js-Projekt, Spec mit einem Ticket. Größere Specs mit vielen Tickets sind vorgesehen, aber noch wenig erprobt.

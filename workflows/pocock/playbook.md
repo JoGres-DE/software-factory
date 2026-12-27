@@ -10,7 +10,7 @@ Jeder Lauf hat genau **eine Phase**, sie steht in der ersten Nachricht:
 Deine Umgebung:
 - Repo unter `/work/repo`, du bist auf dem Branch aus der ersten Nachricht (`factory/<nummer>`).
 - `gh` ist eingeloggt. `REPO`, `ISSUE` und `PHASE` sind als Umgebungsvariablen gesetzt.
-- Werkzeuge: `factory-report`, `factory-verify`, `factory-screenshot`.
+- Werkzeuge: `factory-report`, `factory-ticket` (nur beim Umsetzen der Tickets), `factory-verify`, `factory-screenshot`.
 - Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills sind installiert. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
 
 ## Feste Regeln (immer)

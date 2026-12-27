@@ -44,16 +44,17 @@ const CONFIG_PATH = process.env.FACTORY_CONFIG ?? "/etc/software-factory/config.
 const MARK = "<!-- software-factory:";
 // Status eines Issues (Label factory:<status>) und die Spalte dazu auf dem Board
 const STATUS: Record<string, { name: string; color: string; description: string }> = {
-  new: { name: "Neu", color: "GRAY", description: "Angelegt, die Factory hat es noch nicht geprüft" },
+  new: { name: "Neu", color: "GRAY", description: "Angelegt: Issue noch nicht geprüft bzw. Ticket noch nicht begonnen" },
   checking: { name: "In Prüfung", color: "BLUE", description: "Die Factory prüft Spec bzw. Bug-Beschreibung" },
   question: { name: "Rückfrage", color: "YELLOW", description: "Die Factory braucht eine Antwort von dir" },
   rejected: { name: "Abgelehnt", color: "RED", description: "So nicht baubar, die Spec muss überarbeitet werden" },
   approved: { name: "Freigegeben", color: "PURPLE", description: "Prüfung bestanden, wartet auf einen freien Platz" },
   working: { name: "In Arbeit", color: "ORANGE", description: "Architektur, Umsetzung, Tests" },
+  built: { name: "Umgesetzt", color: "BLUE", description: "Nur Tickets: im Pull Request der Spec enthalten, wartet auf Abnahme und Merge" },
   accepting: { name: "Abnahme", color: "BLUE", description: "Ein unabhängiger Agent testet den Pull Request" },
   review: { name: "Review", color: "PINK", description: "PR und Vorschau sind bereit, du bist dran" },
   done: { name: "Fertig", color: "GREEN", description: "Gemergt" },
-  failed: { name: "Fehlgeschlagen", color: "RED", description: "Technisch hängen geblieben, Kommentar startet neuen Versuch" },
+  failed: { name: "Fehlgeschlagen", color: "RED", description: "Technisch hängen geblieben, Kommentar (bei Tickets: an der Spec) startet neuen Versuch" },
 };
 const STEPS: Record<string, string> = { architecture: "Architektur", implementing: "Umsetzung", verifying: "Tests" };
 // Alte Labels (vor dem neuen Status-Modell) → neue
@@ -158,7 +159,7 @@ function setState(cfg: Config, repo: string, n: number, s: IssueState) {
 const stageOf = (issue: { labels: { name: string }[] }) =>
   issue.labels.map((l) => l.name).find((n) => n.startsWith("factory:"))?.slice("factory:".length);
 
-async function setStage(repo: string, issue: Issue, stage: string) {
+async function setStage(repo: string, issue: Pick<Issue, "number" | "labels">, stage: string) {
   const args = ["issue", "edit", String(issue.number), "-R", repo, "--add-label", `factory:${stage}`];
   for (const l of issue.labels) if (l.name.startsWith("factory:") && l.name !== `factory:${stage}`) args.push("--remove-label", l.name);
   await gh(args);
@@ -231,6 +232,24 @@ async function fieldList(owner: string, number: number) {
 }
 const toField = (f: any): BoardField => ({ id: f.id, options: Object.fromEntries((f.options ?? []).map((o: any) => [o.name, o.id])) });
 
+/** Spalten des Boards: die der Factory in fester Reihenfolge, eigene Spalten des Menschen bleiben dahinter erhalten.
+ *  Vorhandene Spalten behalten ihre ID, sonst leert GitHub den Status aller Karten darin. */
+async function setColumns(fieldId: string) {
+  const found = JSON.parse(await gh(["api", "graphql", "-f",
+    `query=query { node(id: "${fieldId}") { ... on ProjectV2SingleSelectField { options { id name color description } } } }`]));
+  const old = found.data.node.options as { id: string; name: string; color: string; description: string }[];
+  const names = new Set(Object.values(STATUS).map((s) => s.name));
+  const fresh = !old.some((o) => names.has(o.name)); // neues Board: Todo / In Progress / Done ersetzen
+  const wanted = [
+    ...Object.values(STATUS).map((s) => ({ ...s, id: old.find((o) => o.name === s.name)?.id })),
+    ...(fresh ? [] : old.filter((o) => !names.has(o.name))),
+  ];
+  const options = wanted.map((o) =>
+    `{${o.id ? `id: ${JSON.stringify(o.id)}, ` : ""}name: ${JSON.stringify(o.name)}, color: ${o.color}, description: ${JSON.stringify(o.description ?? "")}}`).join(", ");
+  await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${fieldId}", singleSelectOptions: [${options}]}) { clientMutationId } }`]);
+  log("board:columns", { columns: wanted.map((o) => o.name) });
+}
+
 async function initBoard(cfg: Config) {
   if (!cfg.project) return;
   const { owner, number } = cfg.project;
@@ -242,9 +261,7 @@ async function initBoard(cfg: Config) {
     const status = fields.find((f) => f.name === "Status");
     const have = new Set((status?.options ?? []).map((o: any) => o.name));
     if (status && Object.values(STATUS).some((s) => !have.has(s.name))) {
-      const options = Object.values(STATUS).map((s) => `{name: ${JSON.stringify(s.name)}, color: ${s.color}, description: ${JSON.stringify(s.description)}}`).join(", ");
-      await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${status.id}", singleSelectOptions: [${options}]}) { clientMutationId } }`]);
-      log("board:columns", { columns: Object.values(STATUS).map((s) => s.name) });
+      await setColumns(status.id);
     }
     if (!fields.find((f) => f.name === "Schritt")) {
       await gh(["project", "field-create", String(number), "--owner", owner, "--name", "Schritt",
@@ -262,13 +279,14 @@ async function initBoard(cfg: Config) {
   }
 }
 
-async function syncBoard(cfg: Config, url: string, status: string, step?: string) {
-  if (!board || !cfg.project) return;
+/** Karte in die passende Spalte bringen. false = fehlgeschlagen, der nächste Durchlauf versucht es erneut. */
+async function syncBoard(cfg: Config, url: string, status: string, step?: string): Promise<boolean> {
+  if (!board || !cfg.project) return true;
   const optionId = board.status.options[STATUS[status]?.name];
-  if (!optionId) return;
+  if (!optionId) return true;
   const key = `${status}:${step ?? ""}`;
   let entry = boardItems.get(url);
-  if (entry?.key === key) return;
+  if (entry?.key === key) return true;
   try {
     if (!entry) {
       const item = JSON.parse(await gh(["project", "item-add", String(cfg.project.number), "--owner", cfg.project.owner, "--url", url, "--format", "json"]));
@@ -280,8 +298,65 @@ async function syncBoard(cfg: Config, url: string, status: string, step?: string
     if (stepId) await gh(["project", "item-edit", "--id", entry.itemId, "--project-id", board.id, "--field-id", board.step.id, "--single-select-option-id", stepId]);
     else await gh(["project", "item-edit", "--id", entry.itemId, "--project-id", board.id, "--field-id", board.step.id, "--clear"]);
     entry.key = key;
+    return true;
   } catch (e) {
     log("board:sync-error", { url, error: String(e) });
+    return false;
+  }
+}
+
+// ---------- Tickets (Sub-Issues einer Spec, Workflow pocock) ----------
+// Tickets sind keine eigenen Aufgaben, zeigen ihren Stand aber auf dem Board: Neu → In Arbeit → Umgesetzt → Fertig.
+// "In Arbeit" und "Umgesetzt" meldet der Agent mit factory-ticket, den Rest leitet der Runner aus der Spec ab.
+
+type Ticket = { number: number; html_url: string; repository_url: string; state: string; state_reason?: string | null; labels: { name: string }[] };
+const TICKET_STAGES = ["new", "working", "built", "done", "failed"];
+
+/** Stand eines Tickets aus dem Stand der Spec und dem eigenen Label. null = nicht anfassen (ohne Umsetzung geschlossen). */
+export function ticketStage(spec: string, ticket: Pick<Ticket, "state" | "state_reason" | "labels">): string | null {
+  const closed = ticket.state === "closed";
+  if (closed && ticket.state_reason && ticket.state_reason !== "completed") return null;
+  if (spec === "done") return "done";
+  if (closed || spec === "accepting" || spec === "review") return "built";
+  const label = stageOf(ticket);
+  const own = label && TICKET_STAGES.includes(label) ? label : "new";
+  if (spec === "failed" && own === "working") return "failed";
+  if (spec === "working" && own === "failed") return "new"; // erneuter Versuch
+  return own;
+}
+
+async function syncTickets(cfg: Config, repo: string, spec: number, status: string) {
+  if (cfg.workflow !== "pocock") return;
+  try {
+    const tickets: Ticket[] = JSON.parse(await gh(["api", `repos/${repo}/issues/${spec}/sub_issues?per_page=100`]));
+    for (const t of tickets.filter((t) => t.repository_url.endsWith(`/${repo}`))) {
+      const stage = ticketStage(status, t);
+      const own = stageOf(t);
+      if (!stage || (stage === "done" && own === "done")) continue;
+      const shown = await syncBoard(cfg, t.html_url, stage);
+      // Ohne Label heißt "Neu": nicht setzen, sonst überschreibt der Runner eine gleichzeitige Meldung des Agents
+      if (stage === own || (stage === "new" && !own)) continue;
+      // "Fertig" erst festhalten, wenn es auf dem Board steht. Sonst holt es niemand mehr nach
+      if (stage === "done" && !shown) continue;
+      await setStage(repo, t, stage);
+    }
+  } catch (e) {
+    log("tickets:error", { repo, issue: spec, error: String(e) });
+  }
+}
+
+const ticketsReady = new Set<string>();
+/** Einmal pro Runner-Start und Repo: Label für Tickets anlegen und Tickets bereits gemergter Specs nachziehen. */
+async function prepareTickets(cfg: Config, repo: string) {
+  if (cfg.workflow !== "pocock" || ticketsReady.has(repo)) return;
+  try {
+    await gh(["label", "create", "factory:built", "-R", repo, "--color", "1D76DB", "--description", "Factory: Ticket umgesetzt, wartet auf Abnahme und Merge", "--force"]);
+    const specs: { number: number }[] = JSON.parse(await gh(["issue", "list", "-R", repo, "--label", cfg.label, "--label", "factory:done",
+      "--state", "closed", "--limit", "50", "--json", "number"]));
+    for (const s of specs) await syncTickets(cfg, repo, s.number, "done");
+    ticketsReady.add(repo);
+  } catch (e) {
+    log("tickets:error", { repo, error: String(e) });
   }
 }
 
@@ -381,6 +456,7 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
   const scenarioMount = phase === "check" ? ["-v", `${scen}:/scenarios`] : phase === "accept" ? ["-v", `${scen}:/scenarios:ro`] : [];
   await setStage(repo, issue, status);
   await syncBoard(cfg, issue.url, status);
+  await syncTickets(cfg, repo, issue.number, status);
 
   const ghToken = (await gh(["auth", "token"])).trim();
   const authVar = process.env.CLAUDE_CODE_OAUTH_TOKEN ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
@@ -666,6 +742,7 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
 }
 
 async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }) {
+  await prepareTickets(cfg, repo);
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
     .filter((i) => !i.parent);
@@ -693,6 +770,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     if (await findPr(repo, issue.number, "merged")) {
       await setStage(repo, issue, "done");
       await syncBoard(cfg, issue.url, "done");
+      await syncTickets(cfg, repo, issue.number, "done");
       rmSync(jobDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(scenarioDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(stateFile(cfg, repo, issue.number), { force: true });
@@ -706,12 +784,16 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     if (running) {
       // Genauen Schritt aus dem laufenden Job aufs Board bringen
       const step = readJobJson(join(jobDir(cfg, repo, issue.number), "status.json"), 10_000)?.step || undefined;
-      if (status) await syncBoard(cfg, issue.url, status, step);
+      if (status) {
+        await syncBoard(cfg, issue.url, status, step);
+        await syncTickets(cfg, repo, issue.number, status);
+      }
       continue;
     }
     if (!status) { await setStage(repo, issue, "new"); }
     const current = stageOf(issue)!;
     await syncBoard(cfg, issue.url, current);
+    await syncTickets(cfg, repo, issue.number, current);
     if (current === "done") continue;
 
     // Was als Nächstes zu tun ist
@@ -819,6 +901,6 @@ async function main() {
   }
 }
 
-export { finish, tick }; // für Tests
+export { finish, initBoard, syncTickets, tick }; // für Tests
 
 if ((import.meta as any).main) main();

@@ -146,18 +146,20 @@ test("factory-verify: grün nur, wenn alle Checks bestehen", () => {
 // ---------- entrypoint.sh: Schritte im Workflow pocock (gh, git und claude simuliert) ----------
 
 const ROOT = join(import.meta.dirname, "..");
-/** Führt entrypoint.sh aus und liefert die erste Zeile jedes Claude-Aufrufs. pr: null = kein PR, "error" = GitHub nicht erreichbar. */
-function pocockBuild(o: { mode: string; subs?: number; pr?: null | "draft" | "ready" | "error"; questionAt?: string }) {
+/** Führt entrypoint.sh aus und liefert die erste Zeile jedes Claude-Aufrufs. pr: null = kein PR, "error" = GitHub nicht erreichbar.
+ *  listedBy: Autor des Kommentars „Zerlegung in Tickets“ (die Factory ist hier "bot"). */
+function pocockBuild(o: { mode: string; subs?: number; pr?: null | "draft" | "ready" | "error"; listedBy?: string; questionAt?: string }) {
   const work = tmp(), bin = tmp();
   mkdirSync(join(work, "repo", ".git"), { recursive: true });
   writeFileSync(join(work, "prompt.md"), "AUFTRAG\n");
   const stub = (name: string, body: string) => writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
   const prs = o.pr === "draft" ? '[{"isDraft":true}]' : o.pr === "ready" ? '[{"isDraft":false}]' : "[]";
+  const comments = JSON.stringify([c("bot", "Es fehlt noch die ### 🧩 Zerlegung in Tickets"), ...(o.listedBy ? [c(o.listedBy, "### 🧩 Zerlegung in Tickets\n\n1. A")] : [])]);
   stub("git", "exit 0");
   stub("gh", `case "$1 $2" in
   "api user") json='{"login":"bot","id":1}' ;;
   "repo view") json='{"defaultBranchRef":{"name":"main"}}' ;;
-  "issue view") json='{"subIssues":{"totalCount":${o.subs ?? 0}}}' ;;
+  "issue view") json='{"subIssues":{"totalCount":${o.subs ?? 0}},"comments":${comments}}' ;;
   "pr list") ${o.pr === "error" ? "exit 1" : `json='${prs}'`} ;;
   *) exit 0 ;;
 esac
@@ -180,7 +182,8 @@ echo '{"type":"result","result":"ok","num_turns":1}'`);
 
 test("pocock: neuer Lauf zerlegt, setzt um und schließt ab", () => {
   assert.deepEqual(pocockBuild({ mode: "new" }), { code: 0, steps: ["/to-tickets", "/implement-spec", "AUFTRAG"] });
-  assert.deepEqual(pocockBuild({ mode: "retry", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+  // Von Hand angelegte Sub-Issues: nicht erneut zerlegen
+  assert.deepEqual(pocockBuild({ mode: "new", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
 });
 
 test("pocock: eine Rückfrage in /to-tickets beendet den Lauf", () => {
@@ -213,8 +216,16 @@ test("pocock: erneuter Versuch bei fertigem PR arbeitet die Befunde mit /impleme
 
 test("pocock: erneuter Versuch vor fertigem PR setzt die Umsetzung fort", () => {
   assert.deepEqual(pocockBuild({ mode: "retry", pr: null }).steps, ["/to-tickets", "/implement-spec", "AUFTRAG"]);
-  assert.deepEqual(pocockBuild({ mode: "retry", pr: null, subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
   assert.deepEqual(pocockBuild({ mode: "retry", pr: "draft", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+});
+
+test("pocock: /to-tickets läuft nur erneut, wenn die Zerlegung nicht fertig wurde", () => {
+  for (const mode of ["answer", "retry"]) {
+    assert.deepEqual(pocockBuild({ mode, pr: null, subs: 2 }).steps, ["/to-tickets", "/implement-spec", "AUFTRAG"]);
+    assert.deepEqual(pocockBuild({ mode, pr: null, subs: 2, listedBy: "bot" }).steps, ["/implement-spec", "AUFTRAG"]);
+    // Ein Kommentar von jemand anderem zählt nicht
+    assert.deepEqual(pocockBuild({ mode, pr: null, subs: 2, listedBy: "fremd" }).steps, ["/to-tickets", "/implement-spec", "AUFTRAG"]);
+  }
 });
 
 test("pocock: ist der PR-Stand nicht abrufbar, wird nicht geraten", () => {

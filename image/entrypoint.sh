@@ -94,8 +94,14 @@ if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ]; then
   CODE=0
   if [ "$MODE" = "new" ] || [ "$PR_STATE" = "none" ] || [ "$PR_STATE" = "draft" ]; then
     SUBS=$(gh issue view "$ISSUE" -R "$REPO" --json subIssues --jq '.subIssues.totalCount' 2>/dev/null || echo 0)
-    # Nach einer Antwort ohne PR auch bei vorhandenen Sub-Issues: /to-tickets kann mittendrin gefragt haben und ergänzt dann die fehlenden
-    if { [ "$MODE" = "answer" ] && [ "$PR_STATE" = "none" ]; } || { [ "${SUBS:-0}" = "0" ] && [ "$PR_STATE" != "draft" ]; }; then
+    # Fortsetzung ohne PR: Als Letztes schreibt /to-tickets den Kommentar mit der Zerlegung. Fehlt er, brach der Schritt mittendrin ab
+    # (Rückfrage, Fehler, Zeitlimit) und läuft auch bei vorhandenen Sub-Issues noch einmal, um die fehlenden zu ergänzen.
+    LISTED=0
+    if [ "$PR_STATE" = "none" ]; then
+      LISTED=$(gh issue view "$ISSUE" -R "$REPO" --json comments \
+        --jq '[.comments[] | select(.author.login == "'"$GH_LOGIN"'" and (.body | test("^\\s*### 🧩 Zerlegung in Tickets")))] | length' 2>/dev/null || echo 0)
+    fi
+    if [ "$PR_STATE" != "draft" ] && { [ "${SUBS:-0}" = "0" ] || { [ "$PR_STATE" = "none" ] && [ "${LISTED:-0}" = "0" ]; }; }; then
       log "Schritt 1: /to-tickets"
       factory-report architecture "Spec wird in Tickets zerlegt (/to-tickets)" >/dev/null
       run_claude "/to-tickets $ISSUE_URL

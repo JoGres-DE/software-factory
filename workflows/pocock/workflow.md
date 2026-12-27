@@ -25,7 +25,7 @@ Baut auf den Skills aus [mattpocock/skills](https://github.com/mattpocock/skills
   3. Schritt **Tests** → Abschluss: `factory-verify` auf dem gepushten Stand, PR-Text nach `/pr`, Meldung `built`
 - **Abnahme** (eigener Lauf, neuer Agent): Spec-Issue, Akzeptanzkriterien der Tickets und Testszenarien im Browser prüfen. Bestanden → **Review**, sonst zurück in den Bau (max. 2 Runden, danach Review mit „Abnahme nicht bestanden“).
 - **Rückgabe, Änderungswunsch:** `/implement` mit den Befunden auf demselben Branch, dann wieder Abschluss.
-- **Erneuter Versuch nach einem Fehler:** wie ein neuer Bau, vorhandene Sub-Issues und Commits werden weiterverwendet. Noch keine Sub-Issues → `/to-tickets`, dann `/implement-spec` für die restlichen Tickets, dann Abschluss.
+- **Erneuter Versuch nach einem Fehler:** Vorhandene Sub-Issues und Commits werden weiterverwendet. Noch kein PR oder Entwurfs-PR → `/implement-spec` für die restlichen Tickets (vorher `/to-tickets`, falls es weder PR noch Sub-Issues gibt). PR schon bereit → `/implement` mit den offenen Befunden. Dann wieder Abschluss.
 - **Antwort auf eine Rückfrage im Bau:** Die Factory macht dort weiter, wo gefragt wurde. Noch kein PR → `/to-tickets` (ergänzt nur fehlende Tickets), dann `/implement-spec`. Entwurfs-PR → `/implement-spec` für die restlichen Tickets. PR schon bereit → `/implement`.
 
 Stack-Regeln: `/factory/workflows/starter-kit/stacks/<name>.md` (laut `docs/stack.md`).

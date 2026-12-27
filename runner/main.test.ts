@@ -205,10 +205,24 @@ test("pocock: Antwort bei fertigem PR, Rückgabe und Änderungswunsch laufen üb
     assert.deepEqual(pocockBuild({ mode, pr: "ready", subs: 2 }).steps, ["/implement", "AUFTRAG"]);
 });
 
+test("pocock: erneuter Versuch bei fertigem PR arbeitet die Befunde mit /implement ab", () => {
+  assert.deepEqual(pocockBuild({ mode: "retry", pr: "ready", subs: 2 }).steps, ["/implement", "AUFTRAG"]);
+  // Bug ohne Sub-Issues: nicht nachträglich zerlegen
+  assert.deepEqual(pocockBuild({ mode: "retry", pr: "ready" }).steps, ["/implement", "AUFTRAG"]);
+});
+
+test("pocock: erneuter Versuch vor fertigem PR setzt die Umsetzung fort", () => {
+  assert.deepEqual(pocockBuild({ mode: "retry", pr: null }).steps, ["/to-tickets", "/implement-spec", "AUFTRAG"]);
+  assert.deepEqual(pocockBuild({ mode: "retry", pr: null, subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+  assert.deepEqual(pocockBuild({ mode: "retry", pr: "draft", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
+});
+
 test("pocock: ist der PR-Stand nicht abrufbar, wird nicht geraten", () => {
-  const r = pocockBuild({ mode: "answer", pr: "error" });
-  assert.notEqual(r.code, 0);
-  assert.deepEqual(r.steps, []);
+  for (const mode of ["answer", "retry"]) {
+    const r = pocockBuild({ mode, pr: "error" });
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(r.steps, []);
+  }
 });
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------

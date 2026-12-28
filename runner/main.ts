@@ -65,6 +65,7 @@ const LEGACY: Record<string, string> = {
 let CONTAINER_UID = 1001; // Nutzer im Job-Image, wird beim Start aus dem Image gelesen
 /** GitHub-Login, unter dem die Factory kommentiert. Nur Marker dieses Logins zählen als Factory-Zustand. */
 let FACTORY_LOGIN = "";
+export const setContainerUid = (uid: number) => { CONTAINER_UID = uid; };
 export const setFactoryLogin = (login: string) => { FACTORY_LOGIN = login; };
 
 function log(event: string, data: Record<string, unknown> = {}) {
@@ -144,7 +145,13 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number };
+type IssueState = {
+  lostRetries?: number;
+  /** Nutzungslimit erreicht: Ab diesem Zeitpunkt (ISO) startet der Runner den Lauf selbst neu. */
+  retryAt?: string;
+  /** Neustarts nach einem Nutzungslimit, seit zuletzt eine Phase regulär endete */
+  limitRetries?: number;
+};
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -152,6 +159,26 @@ function getState(cfg: Config, repo: string, n: number): IssueState {
 function setState(cfg: Config, repo: string, n: number, s: IssueState) {
   mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
   writeFileSync(stateFile(cfg, repo, n), JSON.stringify(s));
+}
+
+// ---------- Nutzungslimit ----------
+
+const MAX_LIMIT_RETRIES = 5;
+const MINUTE = 60_000;
+
+/**
+ * Wann ein Lauf nach „You've hit your 5-hour limit · resets 4:30pm (UTC)“ weitergehen kann, mit 2 Minuten Puffer.
+ * null, wenn die Ausgabe etwas anderes sagt oder die Zeit nicht eindeutig ist. Dann entscheidet der Mensch.
+ */
+export function limitResetAt(output: string, endedAt: Date): Date | null {
+  const m = output.trim().match(/^You['’]ve hit your [^\n·]*limit\s*·\s*resets (\d{1,2})(?::(\d{2}))?\s?(am|pm) \(UTC\)/i);
+  if (!m) return null;
+  const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === "pm" ? 12 : 0);
+  const reset = new Date(endedAt);
+  reset.setUTCHours(hour, Number(m[2] ?? 0), 0, 0);
+  // Die Meldung nennt nur die Uhrzeit. Liegt sie deutlich vor dem Ende des Laufs, ist der nächste Tag gemeint.
+  if (endedAt.getTime() - reset.getTime() > 10 * MINUTE) reset.setUTCDate(reset.getUTCDate() + 1);
+  return new Date(reset.getTime() + 2 * MINUTE);
 }
 
 // ---------- GitHub ----------
@@ -548,10 +575,24 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
     await setStage(c.repo, issue, "failed");
     await syncBoard(cfg, issue.url, "failed");
-    await comment(c.repo, c.issue, `failed:${c.phase}`,
-      `### ⚠️ Der Lauf wurde ohne gültiges Ergebnis beendet\n\n**Grund:** ${problem}\n\n` +
-      (detail ? "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" : "") +
-      `_Schreib einen Kommentar mit einem Hinweis, dann versucht die Factory es erneut._`);
+    const { limitRetries = 0 } = getState(cfg, c.repo, c.issue);
+    // `reason` heißt: Der Runner hat den Lauf selbst beendet, die Ausgabe ist dann nicht die Ursache
+    const retryAt = reason || limitRetries >= MAX_LIMIT_RETRIES ? null : limitResetAt(detail, new Date(c.finishedAt));
+    if (retryAt) {
+      const when = retryAt.toLocaleString("de-DE", { timeZone: "Europe/Berlin", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      await comment(c.repo, c.issue, `failed:${c.phase}`,
+        `### ⏳ Nutzungslimit erreicht\n\n**Die Factory macht am ${when} Uhr (deutsche Zeit) von selbst weiter.** Du musst nichts tun.\n\n` +
+        "Gibt es schon einen Pull Request, ist er noch nicht fertig: Bitte erst mergen, wenn das Issue auf **Review** steht.\n\n" +
+        "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" +
+        `_Ein Kommentar startet den nächsten Versuch sofort._`);
+    } else {
+      await comment(c.repo, c.issue, `failed:${c.phase}`,
+        `### ⚠️ Der Lauf wurde ohne gültiges Ergebnis beendet\n\n**Grund:** ${problem}\n\n` +
+        (detail ? "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" : "") +
+        `_Schreib einen Kommentar mit einem Hinweis, dann versucht die Factory es erneut._`);
+    }
+    // Ein anderer Fehlschlag löscht den Termin, sonst liefe er nach dem alten Limit von selbst wieder an
+    setState(cfg, c.repo, c.issue, retryAt ? { retryAt: retryAt.toISOString(), limitRetries: limitRetries + 1 } : {});
   }
   await docker(["rm", "-f", c.name]).catch(() => {});
 }
@@ -741,6 +782,8 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
   return false;
 }
 
+const limitIsOver = ({ retryAt }: IssueState) => !!retryAt && Date.now() >= Date.parse(retryAt);
+
 async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }) {
   await prepareTickets(cfg, repo);
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
@@ -815,7 +858,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     else if (current === "accepting") { phase = "accept"; prUrl = (await findPr(repo, issue.number, "open"))?.url; }
     else if (answered && current === "question") { phase = (marker?.phase as Phase) ?? "check"; mode = "answer"; }
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
-    else if (answered && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
+    else if (current === "failed" && (answered || limitIsOver(getState(cfg, repo, issue.number)))) { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
     else if (answered && current === "review") {
       prUrl = (await findPr(repo, issue.number, "open"))?.url;
       if (prUrl) { phase = "build"; mode = "change-request"; }

@@ -375,6 +375,96 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
   assert.ok(!posted.includes("GEHEIM"));
 });
 
+// ---------- Nutzungslimit ----------
+
+import { limitResetAt, setContainerUid } from "./main.ts";
+
+const LIMIT = "You've hit your 5-hour limit · resets 4:30pm (UTC)";
+
+test("Nutzungslimit: Uhrzeit wird mit Puffer zum nächsten passenden Zeitpunkt", () => {
+  const at = (output: string, ended: string) => limitResetAt(output, new Date(ended))?.toISOString() ?? null;
+  assert.equal(at(LIMIT, "2026-12-28T16:12:22Z"), "2026-12-28T16:32:00.000Z");
+  assert.equal(at("You've hit your 5-hour limit · resets 1am (UTC)", "2026-12-31T22:00:00Z"), "2027-01-01T01:02:00.000Z");
+  assert.equal(at("You’ve hit your limit · resets 12am (UTC)", "2026-12-28T20:00:00Z"), "2026-12-29T00:02:00.000Z");
+  assert.equal(at("You've hit your limit · resets 12:10pm (UTC)", "2026-12-28T12:00:00Z"), "2026-12-28T12:12:00.000Z");
+  // Lauf endet kurz nach dem Zurücksetzen: sofort weiter, nicht erst morgen
+  assert.equal(at(LIMIT, "2026-12-28T16:31:00Z"), "2026-12-28T16:32:00.000Z");
+});
+
+test("Nutzungslimit: andere Ausgaben und unklare Zeiten lösen keinen Neustart aus", () => {
+  for (const output of ["", "fertig", `Der Test meldet: ${LIMIT}`, "You've hit your weekly limit · resets Jan 3, 9pm (UTC)",
+    "You've hit your 5-hour limit · resets 4:30pm (Europe/Berlin)"]) {
+    assert.equal(limitResetAt(output, new Date("2026-12-28T16:12:22Z")), null, output);
+  }
+});
+
+const stateOf = (dir: string) => JSON.parse(readFileSync(join(dir, "..", "..", "state", "a__b__7.json"), "utf8"));
+
+test("Nutzungslimit: Kommentar nennt die Uhrzeit, der Runner merkt sich den Neustart", async () => {
+  // finishRun lässt den Lauf um 10:05 Uhr UTC enden
+  const r = await finishRun("build", { "claude.jsonl": result({ result: LIMIT, is_error: true }) }, 1);
+  assert.equal(r.metric.status, "failed");
+  assert.match(r.failedComment, /software-factory:failed:build/);
+  assert.match(r.failedComment, /11\.11\.,? 17:32 Uhr/);
+  assert.deepEqual(stateOf(r.dir), { retryAt: "2026-11-11T16:32:00.000Z", limitRetries: 1 });
+});
+
+test("Nutzungslimit: Zeitlimit des Runners und andere Fehler warten auf den Menschen", async () => {
+  const stopped = await finishRun("build", { "claude.jsonl": result({ result: LIMIT }) }, 137, "Zeitlimit von 90 Minuten überschritten.");
+  assert.match(stopped.failedComment, /Schreib einen Kommentar/);
+  assert.deepEqual(stateOf(stopped.dir), {});
+  const other = await finishRun("build", { "claude.jsonl": result({ is_error: true }) }, 1);
+  assert.deepEqual(stateOf(other.dir), {});
+});
+
+/** Lässt den Runner einmal über das fehlgeschlagene Issue #7 laufen und liefert den Modus des gestarteten Jobs. */
+async function tickFailed(state: object, comments = [c("alex", "<!-- software-factory:failed:build -->\nLimit")]) {
+  setContainerUid(process.getuid!());
+  const config = cfg({ repos: ["a/b"] });
+  mkdirSync(join(config.dataDir, "state"), { recursive: true });
+  writeFileSync(join(config.dataDir, "state", "a__b__7.json"), JSON.stringify(state));
+  const original = (globalThis as any).Bun;
+  let started: string[] | undefined;
+  (globalThis as any).Bun = { spawn(cmd: string[]) {
+    let out = "", code = 0;
+    if (cmd[1] === "issue" && cmd[2] === "list") {
+      out = JSON.stringify(cmd.includes("open") ? [{ ...issue(comments), labels: [{ name: "factory" }, { name: "factory:failed" }] }] : []);
+    }
+    if (cmd[1] === "pr" && cmd[2] === "list") out = "[]";
+    if (cmd[1] === "api") code = 1; // kein eigenes Dockerfile
+    if (cmd[0] === "docker" && cmd[1] === "run") started = cmd;
+    return { stdout: new Blob([out]).stream(), stderr: new Blob([""]).stream(), kill() {}, exited: Promise.resolve(code) };
+  } };
+  try { await tick(config); } finally { (globalThis as any).Bun = original; }
+  return started?.filter((a) => /^(PHASE|MODE)=/.test(a)).join(" ");
+}
+const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString();
+
+test("Nutzungslimit: Der Lauf startet erst nach dem Zurücksetzen von selbst", async () => {
+  assert.equal(await tickFailed({ retryAt: inMinutes(5), limitRetries: 1 }), undefined);
+  assert.equal(await tickFailed({ retryAt: inMinutes(-1), limitRetries: 1 }), "PHASE=build MODE=retry");
+  assert.equal(await tickFailed({}), undefined);
+});
+
+test("Nutzungslimit: Ein Kommentar startet den Lauf auch vorher", async () => {
+  const comments = [c("alex", "<!-- software-factory:failed:build -->\nLimit"), c("alex", "weiter")];
+  assert.equal(await tickFailed({ retryAt: inMinutes(5), limitRetries: 1 }, comments), "PHASE=build MODE=retry");
+});
+
+test("Nutzungslimit: nach fünf Neustarts ohne beendete Phase entscheidet der Mensch", async () => {
+  const config = cfg();
+  const dir = join(config.dataDir, "jobs", "a__b__7");
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(join(config.dataDir, "state"), { recursive: true });
+  writeFileSync(join(config.dataDir, "state", "a__b__7.json"), JSON.stringify({ retryAt: inMinutes(-1), limitRetries: 5 }));
+  writeFileSync(join(dir, "claude.jsonl"), result({ result: LIMIT, is_error: true }));
+  calls.length = 0;
+  await finish(config, { name: "x", repo: "a/b", issue: 7, phase: "build", mode: "retry", running: false,
+    startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
+  assert.ok(calls.some((x) => x.stdin.includes("Schreib einen Kommentar")));
+  assert.deepEqual(stateOf(dir), {});
+});
+
 // ---------- Tickets (Sub-Issues) auf dem Board ----------
 
 import { initBoard, syncTickets, tick, ticketStage } from "./main.ts";

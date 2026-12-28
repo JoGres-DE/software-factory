@@ -210,7 +210,7 @@ Innerhalb einer Minute übernimmt die Factory. Den Fortschritt siehst du auf dem
 | **Abnahme** | Ein dritter, unabhängiger Agent testet die Szenarien im Browser. Der Entwickler-Agent hat sie nie gesehen. Findet er Fehler, geht es zurück in die Arbeit (höchstens zweimal). Ist es danach immer noch nicht bestanden, landet der PR mit dem deutlichen Hinweis „Abnahme nicht bestanden“ bei dir | – |
 | **Review** | Pull Request mit Belegen und Vorschau ist fertig | Prüfen und mergen |
 | **Fertig** | Gemergt | – |
-| **Fehlgeschlagen** | Technisch hängen geblieben | Im Issue kommentieren, dann versucht die Factory es erneut |
+| **Fehlgeschlagen** | Technisch hängen geblieben oder Nutzungslimit erreicht | Im Issue kommentieren, dann versucht die Factory es erneut. Nach einem Nutzungslimit macht sie von selbst weiter, wenn der Kommentar im Issue eine Uhrzeit nennt |
 
 Bei jeder Rückfrage, Ablehnung oder Fehlermeldung genügt ein Kommentar im Issue. Die Factory sieht ihn beim nächsten Durchlauf und macht weiter.
 

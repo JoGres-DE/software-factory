@@ -26,7 +26,7 @@ All user-facing text (issue comments, labels, board columns, docs, logs) is **Ge
 - Tickets (sub-issues of a spec, workflow `pocock`) are never tasks of their own, but `syncTickets` mirrors their status: the agent reports `working`/`built` via `image/bin/factory-ticket`, the runner derives the rest from the spec (`ticketStage`).
 - Factory comments carry hidden markers `<!-- software-factory:<status>[:<phase>] -->`. Markers only count when authored by the factory's own GitHub login (`isFactoryComment`). The next action is derived from the current label + last marker + whether a trusted human commented since (`humanCommentsSinceFactory`).
 - Only the factory login and `allowedUsers` are trusted. Untrusted comments are replaced with a placeholder in the prompt (`buildPrompt`).
-- Local runner-only state: `dataDir` (`/var/lib/software-factory`) holds `jobs/`, `scenarios/`, `state/` (lost-job retry counter), `runs/` (per-run summaries for the improve run), and `metrics.jsonl` (read by `scripts/factory-stats.ts`).
+- Local runner-only state: `dataDir` (`/var/lib/software-factory`) holds `jobs/`, `scenarios/`, `state/` (lost-job retry counter, automatic restart time after a usage limit), `runs/` (per-run summaries for the improve run), and `metrics.jsonl` (read by `scripts/factory-stats.ts`).
 
 **Three phases, separate containers** (`Phase` = check | build | accept; `Mode` = new | answer | change-request | retry | rework):
 - `check`: validates spec/bug, writes acceptance scenarios to `/scenarios` (mounted rw only here).

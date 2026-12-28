@@ -167,6 +167,7 @@ while [ $# -gt 0 ]; do [ "$1" = "--jq" ] && q="$2"; shift; done
 jq -r "$q" <<< "$json"`);
   stub("factory-report", `echo '{"status":"working"}' > "${work}/status.json"`);
   stub("claude", `line=$(head -n 1 <<< "$2"); echo "$line" >> "${work}/calls"
+echo "\${CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS-fehlt}" >> "${work}/ceilings"
 [ -n "${o.questionAt ?? ""}" ] && [[ "$line" == "${o.questionAt ?? ""} "* ]] && echo '{"status":"question"}' > "${work}/status.json"
 echo '{"type":"result","result":"ok","num_turns":1}'`);
   const script = readFileSync(join(ROOT, "image", "entrypoint.sh"), "utf8")
@@ -177,11 +178,14 @@ echo '{"type":"result","result":"ok","num_turns":1}'`);
   });
   let steps: string[] = [];
   try { steps = readFileSync(join(work, "calls"), "utf8").trim().split("\n").map((l) => l.split(" ")[0]); } catch {}
-  return { code: r.status, steps };
+  let ceilings: string[] = [];
+  try { ceilings = readFileSync(join(work, "ceilings"), "utf8").trim().split("\n"); } catch {}
+  return { code: r.status, steps, ceilings };
 }
 
 test("pocock: neuer Lauf zerlegt, setzt um und schließt ab", () => {
-  assert.deepEqual(pocockBuild({ mode: "new" }), { code: 0, steps: ["/to-tickets", "/implement-spec", "AUFTRAG"] });
+  // ceilings: Ohne die 0 stoppt claude -p Hintergrund-Agenten nach 10 Minuten, und Tickets bleiben liegen
+  assert.deepEqual(pocockBuild({ mode: "new" }), { code: 0, steps: ["/to-tickets", "/implement-spec", "AUFTRAG"], ceilings: ["0", "0", "0"] });
   // Von Hand angelegte Sub-Issues: nicht erneut zerlegen
   assert.deepEqual(pocockBuild({ mode: "new", subs: 2 }).steps, ["/implement-spec", "AUFTRAG"]);
 });

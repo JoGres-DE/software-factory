@@ -10,6 +10,9 @@ log() { echo "[factory] $*"; }
 MODEL="${MODEL:-opus}"
 export PHASE="${PHASE:-build}"   # check = prüfen, build = entwickeln, accept = unabhängige Abnahme
 WORKFLOW="${WORKFLOW:-starter-kit}"
+# claude -p stoppt Hintergrund-Agenten sonst 10 Minuten nach der letzten Antwort und endet trotzdem ohne Fehler.
+# Tickets dauern oft länger. 0 = ohne Grenze warten, das Zeitlimit des Runners (jobTimeoutMinutes) gilt weiter.
+export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
 
 # Workflow-Skills als Nutzer-Skills bereitstellen (landen nicht im Ziel-Repo)
 mkdir -p "$HOME/.claude/skills"

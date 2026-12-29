@@ -806,10 +806,11 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     if (legacy) await setStage(repo, issue, legacy);
   }
 
-  // Review abgeschlossen: PR gemergt → Fertig
-  const closed: Issue[] = JSON.parse(await gh(["issue", "list", "-R", repo, "--label", "factory:review", "--state", "closed",
-    "--json", "number,title,body,url,labels,comments", "--limit", "20"]));
-  for (const issue of [...closed, ...issues.filter((i) => stageOf(i) === "review")]) {
+  // PR gemergt → Fertig. Ein geschlossenes Issue in jedem Stand: Der Mensch darf auch vor der Abnahme oder nach einem Fehlschlag mergen
+  const closed: (Pick<Issue, "number" | "url" | "labels"> & { stateReason: string })[] = JSON.parse(await gh(["issue", "list", "-R", repo,
+    "--label", cfg.label, "--state", "closed", "--json", "number,url,labels,stateReason", "--limit", "100"]));
+  const unfinished = closed.filter((i) => i.stateReason === "COMPLETED" && stageOf(i) !== "done");
+  for (const issue of [...unfinished, ...issues.filter((i) => stageOf(i) === "review")]) {
     if (await findPr(repo, issue.number, "merged")) {
       await setStage(repo, issue, "done");
       await syncBoard(cfg, issue.url, "done");

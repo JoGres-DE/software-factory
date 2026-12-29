@@ -492,8 +492,8 @@ test("Ohne Umsetzung geschlossene Tickets bleiben unberührt", () => {
   assert.equal(ticketStage("done", { state: "closed", state_reason: "not_planned", labels: [] }), null);
 });
 
-/** Simuliert GitHub mit einem Board. columns: vorhandene Spalten, tickets: Sub-Issues der Spec #1. */
-async function withGitHub(columns: string[], tickets: any[], run: (config: Config, seen: { moves: string[]; edits: string[]; mutation: string }) => Promise<void>, failMoves = false) {
+/** Simuliert GitHub mit einem Board. columns: vorhandene Spalten, tickets: Sub-Issues der Spec #1, closed: geschlossene Issues, merged: Issues mit gemergtem PR. */
+async function withGitHub(columns: string[], tickets: any[], run: (config: Config, seen: { moves: string[]; edits: string[]; mutation: string }) => Promise<void>, failMoves = false, closed: any[] = [], merged: number[] = []) {
   const original = (globalThis as any).Bun;
   let options = columns.map((name, i) => ({ id: `alt${i}`, name, color: "GRAY", description: "" }));
   const seen = { moves: [] as string[], edits: [] as string[], mutation: "" };
@@ -513,7 +513,12 @@ async function withGitHub(columns: string[], tickets: any[], run: (config: Confi
       if (failMoves) code = 1;
       else seen.moves.push(`${arg("--id").split("/").pop()} ${options.find((o) => o.id === arg("--single-select-option-id"))?.name}`);
     } else if (has("/sub_issues")) out = json(tickets);
-    else if (a[1] === "list" && a[0] === "issue") out = json(has("factory:done") ? [{ number: 1 }] : []);
+    else if (a[1] === "list" && a[0] === "issue") {
+      const wanted = a.flatMap((v, i) => (a[i - 1] === "--label" && v.startsWith("factory:") ? [v] : []));
+      if (wanted.includes("factory:done")) out = json([{ number: 1 }]);
+      else out = json(arg("--state") === "closed" ? closed.filter((i) => wanted.every((w) => i.labels.some((l: any) => l.name === w))) : []);
+    }
+    else if (a[1] === "list" && a[0] === "pr") out = json(merged.filter((n) => arg("--head") === `factory/${n}`).map((number) => ({ number, state: "MERGED" })));
     else if (a[0] === "issue" && a[1] === "edit") seen.edits.push(`${a[2]} ${a.slice(5).join(" ")}`);
     return { stdout: new Blob([out]).stream(), stderr: new Blob([""]).stream(), kill() {}, exited: Promise.resolve(code) };
   } };
@@ -573,6 +578,20 @@ test("Runner-Start zieht Tickets bereits gemergter Specs nach, aber nur einmal",
     assert.deepEqual(seen.moves, ["2 Fertig"]);
     assert.deepEqual(seen.edits, ["2 --add-label factory:done"]);
   });
+});
+
+test("Gemergt heißt Fertig, egal in welchem Stand das Issue war", async () => {
+  const issue = (number: number, stage: string, stateReason = "COMPLETED") => ({ number, url: `https://x/r6/${number}`, labels: labels("factory", ...(stage ? [`factory:${stage}`] : [])), stateReason });
+  const closed = [issue(1, "failed"), issue(5, "review"), issue(6, "accepting"), issue(7, "failed"), issue(8, "failed", "NOT_PLANNED"), issue(9, "done")];
+  const tickets = [ticket("r6", 2, { state: "closed", state_reason: "completed", labels: labels("factory:built") })];
+  await withGitHub(["Neu"], tickets, async (config, seen) => {
+    await tick({ ...config, repos: ["a/b"] });
+    assert.deepEqual(seen.moves.filter((m) => !m.startsWith("2 ")), ["1 Fertig", "5 Fertig", "6 Fertig"]);
+    assert.ok(seen.moves.includes("2 Fertig"));
+    assert.ok(seen.edits.includes("1 --add-label factory:done --remove-label factory:failed"));
+    // #7 hat keinen gemergten PR, #8 wurde ohne Umsetzung geschlossen, #9 ist schon fertig
+    assert.deepEqual(seen.edits.filter((e) => /^[789] /.test(e)), []);
+  }, false, closed, [1, 5, 6, 8, 9]);
 });
 
 test("Im Workflow starter-kit bleiben Sub-Issues unberührt", async () => {
